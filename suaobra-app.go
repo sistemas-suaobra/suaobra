@@ -48,7 +48,10 @@ func main() {
 	}
 
 	app.OnRecordAuthRequest("user").Add(func(e *core.RecordAuthEvent) error {
-		return server.RejectDeactivatedRecord(e.Record)
+		if err := server.RejectDeactivatedRecord(e.Record); err != nil {
+			return err
+		}
+		return server.AcceptTeamInviteOnAuth(app.Dao(), e.Record)
 	})
 
 	app.OnBeforeServe().Add(func(e *core.ServeEvent) error {
@@ -145,6 +148,9 @@ func main() {
 		e.Router.POST("/platform/team-delete", server.PlatformDeleteTeam)
 		e.Router.POST("/platform/member-update", server.PlatformUpdateMember)
 		e.Router.POST("/platform/member-remove", server.PlatformRemoveMember)
+		e.Router.POST("/platform/member-delete", server.PlatformDeleteMember)
+		e.Router.POST("/platform/member-create", server.PlatformCreateMember)
+		e.Router.POST("/platform/account-create", server.PlatformCreateAccount)
 		e.Router.GET("/platform/feedback", server.PlatformFeedback)
 		e.Router.GET("/platform/feedback/:id", server.PlatformFeedbackDetail)
 		e.Router.POST("/platform/feedback-status", server.PlatformFeedbackUpdateStatus)

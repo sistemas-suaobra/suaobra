@@ -225,11 +225,13 @@ func artBlobSQL() string {
 }
 
 // prazoMesesSQL devolve os meses da tabela tipo ART.
+// Usa a coluna/alias art_blob (normalizado uma vez no CTE) — nunca inline
+// artBlobSQL() aqui, senão o parser do SQLite estoura (parser stack overflow).
 // Área abaixo de 50 m² entra como tamanho médio: 250 m² residencial (até 250)
 // ou 500 m² industrial (250 a 500). Acima disso a metragem real não muda o
 // prazo aqui — o término gravado no CAU continua valendo.
 func prazoMesesSQL() string {
-	blob := artBlobSQL()
+	const blob = "art_blob"
 	industrial := fmt.Sprintf("instr(%s, 'INDUSTR') > 0", blob)
 	has := func(s string) string {
 		return fmt.Sprintf("instr(%s, '%s') > 0", blob, s)
@@ -273,20 +275,24 @@ func prazoMesesSQL() string {
 
 // effectiveEndDateSQL usa o término do CAU, exceto em área < 50 m²,
 // em que o prazo é recalculado a partir do início como obra de tamanho médio.
+// Colunas sem prefixo: pensadas para o CTE cop_norm (size, start_date, end_date, art_blob).
 func effectiveEndDateSQL() string {
 	return fmt.Sprintf(`(
 		case
-			when coalesce(cop.size, 0) > 0
-				and cop.size < 50
-				and trim(coalesce(cop.start_date, '')) != ''
-			then date(cop.start_date, '+' || (%s) || ' months')
-			else cop.end_date
+			when coalesce(size, 0) > 0
+				and size < 50
+				and trim(coalesce(start_date, '')) != ''
+			then date(start_date, '+' || (%s) || ' months')
+			else end_date
 		end
 	)`, prazoMesesSQL())
 }
 
+// effEndCol é o alias do término efetivo calculado uma vez no CTE.
+const effEndCol = "cop.eff_end"
+
 func obraEtapaExprs() (notProjeto, hasDates, pct string) {
-	end := effectiveEndDateSQL()
+	end := effEndCol
 	notProjeto = `(upper(trim(cop.type)) not like '1 - PROJETO%' and upper(trim(cop.type)) not like '%PROJETO%')`
 	hasDates = fmt.Sprintf(`(cop.start_date > '' and %s > '' and julianday(%s) > julianday(cop.start_date))`, end, end)
 	pct = fmt.Sprintf(`(cast(julianday('now') - julianday(cop.start_date) as real) / nullif(cast(julianday(%s) - julianday(cop.start_date) as real), 0))`, end)
@@ -299,7 +305,7 @@ func makeEtapaCond(etapas []string) string {
 	}
 
 	notProjeto, hasDates, pct := obraEtapaExprs()
-	end := effectiveEndDateSQL()
+	end := effEndCol
 	inPeriod := fmt.Sprintf(`(date('now') >= date(cop.start_date) and date('now') <= date(%s))`, end)
 
 	conds := []string{}
@@ -369,13 +375,12 @@ func makeDateFilterCond(startDateFrom, startDateTo, endDateFrom, endDateTo strin
 		whereArr = append(whereArr, g.F("cop.start_date <= '%s'", startDateTo))
 	}
 
-	// Filtros de data de fim (área < 50 m² usa o término recalculado)
-	endExpr := effectiveEndDateSQL()
+	// Filtros de data de fim (área < 50 m²: eff_end recalculado no CTE)
 	if endDateFrom != "" {
-		whereArr = append(whereArr, fmt.Sprintf("%s >= '%s'", endExpr, endDateFrom))
+		whereArr = append(whereArr, fmt.Sprintf("%s >= '%s'", effEndCol, endDateFrom))
 	}
 	if endDateTo != "" {
-		whereArr = append(whereArr, fmt.Sprintf("%s <= '%s'", endExpr, endDateTo))
+		whereArr = append(whereArr, fmt.Sprintf("%s <= '%s'", effEndCol, endDateTo))
 	}
 
 	if len(whereArr) == 0 {
@@ -539,6 +544,7 @@ func QueryObrasPlus(c echo.Context) (err error) {
 		"typeCond", makeTypeCond(tipo),
 		"filterCond", makeFilterCond(filter),
 		"dateFilterCond", makeDateFilterCond(startDateFrom, startDateTo, endDateFrom, endDateTo),
+		"artBlobExpr", artBlobSQL(),
 		"endDateExpr", effectiveEndDateSQL(),
 		"itemPerPage", itemPerPage,
 		"offset", offset,
@@ -712,7 +718,7 @@ func LeadToggle(req *Request) (data map[string]any, err error) {
 	toggleVal := req.Record.GetDateTime(toggleCol)
 	if toggleVal.IsZero() || toggleVal.String() == "" {
 		req.Record.Set(toggleCol, time.Now().UTC())
-	} else if !g.In(toggleCol, "visited_at", "owner_contact_pending_at", "professional_contact_pending_at", "owner_contacted_at", "professional_contacted_at") {
+	} else if !g.In(toggleCol, "owner_contact_pending_at", "professional_contact_pending_at", "owner_contacted_at", "professional_contacted_at") {
 		req.Record.Set(toggleCol, nil)
 	}
 
@@ -744,24 +750,29 @@ func LeadToggle(req *Request) (data map[string]any, err error) {
 }
 
 // enriquecerLeadComContato busca dados de contato do core.db e salva em properties do lead
+// no formato que o Venda Mais lê: properties.contacts[] + properties.obra.telefone.
 func enriquecerLeadComContato(req *Request) {
 	obraID := req.Record.GetString("obra_id")
 	if obraID == "" {
 		return
 	}
 
-	// 1. Busca dados da obra
 	sqlObra := `
-		SELECT 
-			owner, 
+		SELECT
+			owner,
 			professional,
+			address,
+			bairro,
 			city,
-			state
+			state,
+			size,
+			start_date,
+			end_date
 		FROM core.core_obras_plus
 		WHERE id = {:obraID}
 		LIMIT 1
 	`
-	
+
 	boundSQL := store.BindSQL(sqlObra, map[string]any{"obraID": obraID})
 	dataObra, err := store.MainDB.Query(boundSQL)
 	if err != nil {
@@ -775,73 +786,124 @@ func enriquecerLeadComContato(req *Request) {
 	}
 
 	obra := recsObra[0]
-	owner := cast.ToString(obra["owner"])
-	professional := cast.ToString(obra["professional"])
+	owner := strings.TrimSpace(cast.ToString(obra["owner"]))
+	professional := strings.TrimSpace(cast.ToString(obra["professional"]))
 	cidade := cast.ToString(obra["city"])
 	uf := cast.ToString(obra["state"])
+	locLabel := strings.TrimSpace(strings.Join([]string{cidade, uf}, ", "))
 
 	if owner == "" && professional == "" {
 		return
 	}
 
-	// 2. Busca telefone (owner primeiro, depois professional)
-	telefone := ""
-	nome := owner
+	ownerTel := ""
+	ownerEmail := ""
 	if owner != "" {
-		telefone = buscarTelefoneParaLead(owner, cidade, uf)
-	}
-	if telefone == "" && professional != "" {
-		telefone = buscarTelefoneParaLead(professional, cidade, uf)
-		if telefone != "" {
-			nome = professional
-		}
+		ownerTel = buscarTelefoneParaLead(owner, cidade, uf)
+		ownerEmail = buscarEmailParaLead(owner, cidade, uf)
 	}
 
-	// 3. Busca email (owner primeiro, depois professional)
-	email := ""
-	if owner != "" {
-		email = buscarEmailParaLead(owner, cidade, uf)
-		g.Info("Busca email owner '%s': resultado=%s", owner, email)
-	}
-	if email == "" && professional != "" {
-		email = buscarEmailParaLead(professional, cidade, uf)
-		g.Info("Busca email professional '%s': resultado=%s", professional, email)
+	profTel := ""
+	profEmail := ""
+	if professional != "" {
+		profTel = buscarTelefoneParaLead(professional, cidade, uf)
+		profEmail = buscarEmailParaLead(professional, cidade, uf)
 	}
 
-	g.Info("Enriquecimento lead obra_id=%s: nome=%s telefone=%s email=%s", obraID, nome, telefone, email)
-
-	// 4. Se encontrou algum contato, salva em properties
-	if telefone != "" || email != "" {
-		properties := req.Record.Get("properties")
-		propsMap := g.M()
-		
-		if properties != nil {
-			if m, ok := properties.(map[string]any); ok {
-				propsMap = m
-			}
-		}
-
-		propsMap["contato_nome"] = nome
-		propsMap["contato_telefone"] = telefone
-		propsMap["contato_email"] = email
-		propsMap["contato_cidade"] = cidade
-		propsMap["contato_uf"] = uf
-
-		req.Record.Set("properties", propsMap)
-		if err := req.SaveRecord(); err != nil {
-			g.Warn("Erro ao salvar properties do lead %s: %v", req.Record.Id, err)
-		} else {
-			g.Info("Lead %s enriquecido: nome=%s tel=%s email=%s", req.Record.Id, nome, telefone != "", email != "")
-		}
+	contacts := make([]map[string]any, 0, 2)
+	if owner != "" && (ownerTel != "" || ownerEmail != "") {
+		contacts = append(contacts, g.M(
+			"contact_id", "owner",
+			"name", owner,
+			"telephone", ownerTel,
+			"email", ownerEmail,
+			"city", locLabel,
+			"state", uf,
+		))
 	}
+	if professional != "" && (profTel != "" || profEmail != "") {
+		contacts = append(contacts, g.M(
+			"contact_id", "professional",
+			"name", professional,
+			"telephone", profTel,
+			"email", profEmail,
+			"city", locLabel,
+			"state", uf,
+		))
+	}
+
+	telefonePrincipal := ownerTel
+	if telefonePrincipal == "" {
+		telefonePrincipal = profTel
+	}
+	emailPrincipal := ownerEmail
+	if emailPrincipal == "" {
+		emailPrincipal = profEmail
+	}
+	nomePrincipal := owner
+	if telefonePrincipal == profTel && ownerTel == "" && professional != "" {
+		nomePrincipal = professional
+	}
+	if nomePrincipal == "" {
+		nomePrincipal = professional
+	}
+
+	g.Info("Enriquecimento lead obra_id=%s: owner_tel=%t prof_tel=%t contacts=%d",
+		obraID, ownerTel != "", profTel != "", len(contacts))
+
+	propsMap, err := propertiesMap(req.Record.Get("properties"))
+	if err != nil {
+		g.Warn("Erro ao ler properties do lead %s: %v", req.Record.Id, err)
+		propsMap = map[string]any{}
+	}
+
+	propsMap["obra"] = g.M(
+		"owner", owner,
+		"professional", professional,
+		"address", cast.ToString(obra["address"]),
+		"bairro", cast.ToString(obra["bairro"]),
+		"city", cidade,
+		"state", uf,
+		"size", obra["size"],
+		"start_date", cast.ToString(obra["start_date"]),
+		"end_date", cast.ToString(obra["end_date"]),
+		"telefone", telefonePrincipal,
+	)
+
+	// Legado (campanhas / telas antigas)
+	propsMap["contato_nome"] = nomePrincipal
+	propsMap["contato_telefone"] = telefonePrincipal
+	propsMap["contato_email"] = emailPrincipal
+	propsMap["contato_cidade"] = cidade
+	propsMap["contato_uf"] = uf
+
+	if len(contacts) > 0 {
+		propsMap["contacts"] = contacts
+	}
+
+	req.Record.Set("properties", propsMap)
+	if err := req.SaveRecord(); err != nil {
+		g.Warn("Erro ao salvar properties do lead %s: %v", req.Record.Id, err)
+		return
+	}
+	g.Info("Lead %s enriquecido: tel=%t email=%t contacts=%d",
+		req.Record.Id, telefonePrincipal != "", emailPrincipal != "", len(contacts))
 }
 
-// buscarTelefoneParaLead busca telefone no core.db
+// buscarTelefoneParaLead busca telefone no core.db (prioriza mesma cidade/UF).
 func buscarTelefoneParaLead(nome, cidade, uf string) string {
+	nome = strings.TrimSpace(nome)
+	if nome == "" {
+		return ""
+	}
+
 	sql := `
 		WITH prep AS (
 			SELECT
 				telefone,
+				cidade,
+				uf,
+				poder_aquisitivo,
 				row_number() OVER(PARTITION BY telefone ORDER BY COALESCE(poder_aquisitivo, 1) DESC) as row_num
 			FROM core.core_obras_plus_phone
 			WHERE nome = {:nome}
@@ -851,26 +913,28 @@ func buscarTelefoneParaLead(nome, cidade, uf string) string {
 		WHERE row_num = 1
 		ORDER BY
 			CASE WHEN uf = {:uf} AND cidade = {:cidade} THEN 1 ELSE 2 END ASC,
+			COALESCE(poder_aquisitivo, 1) DESC,
 			telefone ASC
 		LIMIT 1
 	`
-	
+
 	boundSQL := store.BindSQL(sql, map[string]any{
 		"nome":   nome,
 		"cidade": cidade,
 		"uf":     uf,
 	})
-	
+
 	data, err := store.MainDB.Query(boundSQL)
 	if err != nil {
+		g.Warn("Erro ao buscar telefone para %s: %v", nome, err)
 		return ""
 	}
-	
+
 	recs := data.RecordsCasted(true)
 	if len(recs) == 0 {
 		return ""
 	}
-	
+
 	return cast.ToString(recs[0]["telefone"])
 }
 

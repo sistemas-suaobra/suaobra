@@ -130,7 +130,7 @@ func TeamInvite(c echo.Context) error {
 	}
 
 	teamID := req.TeamID()
-	email := req.Payload.String("email")
+	email := strings.TrimSpace(strings.ToLower(req.Payload.String("email")))
 
 	// Check if email is valid
 	_, err := mail.ParseAddress(email)
@@ -148,68 +148,42 @@ func TeamInvite(c echo.Context) error {
 		return ErrJSON(500, err, "erro ao verificar usuário existente")
 	}
 
-	var existingUser *models.Record
 	if len(existingRecords) > 0 {
-		existingUser = existingRecords[0]
-	}
+		existingUser := existingRecords[0]
+		currentTeamID := strings.TrimSpace(cast.ToString(existingUser.Get("team_id")))
 
-	if existingUser != nil {
-		// If user exists, check if they're in their personal team or no team
-		currentTeamID := cast.ToString(existingUser.Get("team_id"))
-		existingUser.Set("manager", false)
-
-		if currentTeamID == "" {
-			// User has no team, we can set their team_id
-			existingUser.Set("team_id", teamID)
-			if err := req.Dao().SaveRecord(existingUser); err != nil {
-				return ErrJSON(500, err, "erro ao adicionar usuário à equipe")
-			}
-			if err := sendTeamInviteEmail(req.App, email, "", false); err != nil {
-				return ErrJSON(502, g.Error("Usuário adicionado à equipe, mas a notificação por e-mail falhou."))
-			}
-			return c.JSON(200, g.M("message", "Usuário adicionado à equipe"))
-		}
-
-		// If user already has a team, check if it's their personal team
-		teamRecord, err := req.Dao().FindRecordById("team", currentTeamID)
-		if err != nil {
-			return ErrJSON(500, err, "erro ao verificar equipe atual do usuário")
-		}
-
-		teamName := cast.ToString(teamRecord.Get("name"))
-		userEmail := cast.ToString(existingUser.Get("email"))
-
-		// If the team name matches the user's email, it's their personal team
-		// and we can move them to the new team
-		if teamName == userEmail && currentTeamID != teamID {
-			existingUser.Set("team_id", teamID)
-			if err := req.Dao().SaveRecord(existingUser); err != nil {
-				return ErrJSON(500, err, "erro ao adicionar usuário à equipe")
-			}
-			if err := sendTeamInviteEmail(req.App, email, "", false); err != nil {
-				return ErrJSON(502, g.Error("Usuário adicionado à equipe, mas a notificação por e-mail falhou."))
-			}
-			return c.JSON(200, g.M("message", "Usuário adicionado à equipe"))
-		}
-
-		// User is already in a team (not their personal team) - can't invite them
 		if currentTeamID == teamID {
 			return ErrJSON(400, g.Error("usuário já está na equipe"))
-		} else {
-			return ErrJSON(400, g.Error("usuário já pertence a outra equipe"))
 		}
+		// Conta existente (mesmo time pessoal do cadastro) não pode ser
+		// “puxada” automaticamente — a pessoa já faz parte de outra equipe.
+		if currentTeamID != "" {
+			return ErrJSON(400, g.Error("Este e-mail já pertence a outra equipe."))
+		}
+
+		// Sem time: tenta o e-mail antes de vincular à equipe.
+		if err := sendTeamInviteEmail(req.App, email, "", false); err != nil {
+			return ErrJSON(502, g.Error("Não foi possível enviar o e-mail de convite. Verifique a configuração Sendkit."))
+		}
+		existingUser.Set("manager", false)
+		existingUser.Set("team_id", teamID)
+		if err := setInvitePending(existingUser, true); err != nil {
+			return ErrJSON(500, err, "erro ao marcar convite como pendente")
+		}
+		if err := req.Dao().SaveRecord(existingUser); err != nil {
+			return ErrJSON(500, err, "erro ao adicionar usuário à equipe")
+		}
+		return c.JSON(200, g.M("message", "Convite enviado com sucesso"))
 	}
 
-	// Create a new user and send invitation
+	// Conta nova: cria, envia o convite; se o e-mail falhar, remove o usuário.
 	password := security.RandomString(10)
 
-	// Create user userCollection
 	userCollection, err := req.Dao().FindCollectionByNameOrId("user")
 	if err != nil {
 		return ErrJSON(500, err, "erro ao encontrar coleção de usuários")
 	}
 
-	// Create a new record
 	newUser := models.NewRecord(userCollection)
 	newUser.SetId(store.ID(newUser.TableName(), ""))
 	newUser.Set("email", email)
@@ -218,15 +192,15 @@ func TeamInvite(c echo.Context) error {
 	newUser.Set("emailVisibility", true)
 	newUser.Set("team_id", teamID)
 	newUser.Set("manager", false)
-	newUser.Set("properties", g.M())
+	newUser.Set("properties", g.M("invite_pending", true))
 
-	// Save the record
 	if err := req.Dao().SaveRecord(newUser); err != nil {
 		return ErrJSON(400, err, "erro ao criar usuário")
 	}
 
 	if err := sendTeamInviteEmail(req.App, email, password, true); err != nil {
-		return ErrJSON(502, g.Error("Usuário criado, mas o e-mail de convite não foi enviado. Verifique a configuração SMTP."))
+		_ = req.Dao().DeleteRecord(newUser)
+		return ErrJSON(502, g.Error("Não foi possível enviar o e-mail de convite. Verifique a configuração Sendkit."))
 	}
 
 	return c.JSON(200, g.M("message", "Convite enviado com sucesso"))

@@ -1,5 +1,20 @@
+with cop_norm as (
+  select
+    cop.*,
+    {artBlobExpr} as art_blob
+  from core.core_obras_plus cop
+  where cop.city = '{city}'
+    and cop.size >= {sizeMin}
+    and cop.size <= {sizeMax}
+),
+cop_eff as (
+  select
+    cop_norm.*,
+    {endDateExpr} as eff_end
+  from cop_norm
+)
 select count(1) cnt
-from core.core_obras_plus cop
+from cop_eff cop
 
 left join main.lead l
   on cop.id = l.obra_id
@@ -7,11 +22,8 @@ left join main.lead l
 
 left join main.obra_note n
   on cop.id = n.obra_id
-  
+
 where 1=1
-  and city = '{city}'
-  and size >= {sizeMin}
-  and size <= {sizeMax}
   and {statusCond}
   and {etapaCond}
   and {typeCond}

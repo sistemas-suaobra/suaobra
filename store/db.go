@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/flarco/dbio/database"
@@ -26,6 +27,7 @@ var resolvedCoreDbPath string
 var coreIndexesEnsured bool
 var coreAttachedCached bool
 var coreAttachedCheckedAt time.Time
+var coreMu sync.Mutex
 
 func SetPocketBaseDB(app *pocketbase.PocketBase) (err error) {
 	MainDao = app.Dao()
@@ -38,6 +40,12 @@ func SetPocketBaseDB(app *pocketbase.PocketBase) (err error) {
 	MainDB, err = database.NewConn(url)
 	if err != nil {
 		return g.Error(err, "could not init main db")
+	}
+
+	// ATTACH é por conexão SQLite: com pool >1 o core some em queries paralelas.
+	if db := MainDB.Db(); db != nil {
+		db.SetMaxOpenConns(1)
+		db.SetMaxIdleConns(1)
 	}
 
 	err = AttachCoreDb()
@@ -129,13 +137,12 @@ func findCoreDbFile() (string, error) {
 	return "", g.Error("core.db nao encontrado nos caminhos: %v", coreDbCandidates())
 }
 
-func coreIsAttached() bool {
+func coreIsAttachedUnlocked() bool {
 	if MainDB == nil {
 		return false
 	}
-	// Evita SELECT a cada query do dashboard: o attach quase nunca cai
-	// depois do boot; revalida no máximo a cada 30s.
-	if coreAttachedCached && time.Since(coreAttachedCheckedAt) < 30*time.Second {
+	// Cache curto: ATTACH é por conexão e pode sumir se o pool reabrir o handle.
+	if coreAttachedCached && time.Since(coreAttachedCheckedAt) < 5*time.Second {
 		return true
 	}
 	_, err := MainDB.Exec("select 1 from core.core_obras_plus limit 1")
@@ -144,12 +151,24 @@ func coreIsAttached() bool {
 	return coreAttachedCached
 }
 
+func coreIsAttached() bool {
+	coreMu.Lock()
+	defer coreMu.Unlock()
+	return coreIsAttachedUnlocked()
+}
+
 func AttachCoreDb() error {
+	coreMu.Lock()
+	defer coreMu.Unlock()
+	return attachCoreDbUnlocked()
+}
+
+func attachCoreDbUnlocked() error {
 	if MainDB == nil {
 		return g.Error("MainDB nao inicializado")
 	}
 
-	if coreIsAttached() {
+	if coreIsAttachedUnlocked() {
 		return nil
 	}
 
@@ -162,25 +181,38 @@ func AttachCoreDb() error {
 	resolvedCoreDbPath = corePath
 	attachCandidates := coreAttachSQLCandidates(corePath)
 
+	// Só faz detach se o alias existir — evita corrida com queries em andamento.
+	if _, err = MainDB.Exec("detach database core"); err != nil {
+		g.Debug("detach database core (esperado se ainda nao anexado): %v", err)
+	}
+	coreAttachedCached = false
+	coreIndexesEnsured = false
+
 	var lastErr error
 	for _, attachPath := range attachCandidates {
 		g.Info("tentando attach core.db: file=%s sql=%s", corePath, attachPath)
 		if _, err = MainDB.Exec(g.F("attach database '%s' as 'core'", escapeSQLLiteral(attachPath))); err != nil {
 			lastErr = err
 			g.Warn("attach falhou com sql=%s: %v", attachPath, err)
+			if strings.Contains(strings.ToLower(err.Error()), "already in use") {
+				if _, detErr := MainDB.Exec("detach database core"); detErr != nil {
+					g.Warn("detach apos already in use falhou: %v", detErr)
+				}
+			}
 			continue
 		}
-		if coreIsAttached() {
+		if coreIsAttachedUnlocked() {
 			g.Info("core.db anexado com sucesso: file=%s sql=%s", corePath, attachPath)
 			coreAttachedCached = true
 			coreAttachedCheckedAt = time.Now()
-			ensureCoreIndexes()
-			if err = loadCities(); err != nil {
+			ensureCoreIndexesUnlocked()
+			if err = loadCitiesUnlocked(); err != nil {
 				g.Warn("nao foi possivel carregar cidades apos attach do core: %v", err)
 			}
 			return nil
 		}
 		coreAttachedCached = false
+		_, _ = MainDB.Exec("detach database core")
 		lastErr = g.Error("attach executou mas core.core_obras_plus continua indisponivel")
 	}
 
@@ -192,40 +224,56 @@ func AttachCoreDb() error {
 
 // InvalidateCoreAttach força nova verificação/reattach do core.db.
 func InvalidateCoreAttach() {
+	coreMu.Lock()
+	defer coreMu.Unlock()
 	coreAttachedCached = false
 	coreAttachedCheckedAt = time.Time{}
 }
 
 // EnsureCoreReady garante core.db anexado e cache de cidades carregado antes de queries Obras+.
 func EnsureCoreReady() {
+	coreMu.Lock()
+	defer coreMu.Unlock()
+	ensureCoreReadyUnlocked()
+}
+
+func ensureCoreReadyUnlocked() {
 	if MainDB == nil {
 		return
 	}
-	if !coreIsAttached() {
-		_ = AttachCoreDb()
+	if !coreIsAttachedUnlocked() {
+		_ = attachCoreDbUnlocked()
 	}
-	if coreIsAttached() {
-		ensureCoreIndexes()
+	if coreIsAttachedUnlocked() {
+		ensureCoreIndexesUnlocked()
 	}
-	if len(ObrasCities) == 0 && coreIsAttached() {
-		_ = loadCities()
+	if len(ObrasCities) == 0 && coreIsAttachedUnlocked() {
+		_ = loadCitiesUnlocked()
 	}
 }
 
+// WithCoreQuery serializa ensure+query para o ATTACH não sumir entre goroutines
+// (MaxOpenConns=1 serializa o SQL, mas detach/reattach fora do Query ainda competia).
+func WithCoreQuery(run func() error) error {
+	coreMu.Lock()
+	defer coreMu.Unlock()
+	ensureCoreReadyUnlocked()
+	return run()
+}
+
 // ensureCoreIndexes cria índices no core.db anexado (idempotente).
-// O import ETL nem sempre cria índices; sem (city) / (city, size) o Obras+
-// faz full scan em core_obras_plus a cada listagem.
-func ensureCoreIndexes() {
-	if MainDB == nil || !coreIsAttached() || coreIndexesEnsured {
+// Sintaxe correta com ATTACH: CREATE INDEX schema.nome ON tabela (...).
+func ensureCoreIndexesUnlocked() {
+	if MainDB == nil || !coreIsAttachedUnlocked() || coreIndexesEnsured {
 		return
 	}
 
 	queries := []string{
-		"CREATE INDEX IF NOT EXISTS idx_core_obras_plus_city ON core.core_obras_plus (city)",
-		"CREATE INDEX IF NOT EXISTS idx_core_obras_plus_city_size ON core.core_obras_plus (city, size)",
-		"CREATE INDEX IF NOT EXISTS idx_core_obras_plus_city_listing ON core.core_obras_plus (city, first_listing_date, start_date)",
-		"CREATE INDEX IF NOT EXISTS idx_core_obras_plus_phone_nome ON core.core_obras_plus_phone (nome)",
-		"CREATE INDEX IF NOT EXISTS idx_core_obras_plus_email_nome ON core.core_obras_plus_email (nome)",
+		"CREATE INDEX IF NOT EXISTS core.idx_core_obras_plus_city ON core_obras_plus (city)",
+		"CREATE INDEX IF NOT EXISTS core.idx_core_obras_plus_city_size ON core_obras_plus (city, size)",
+		"CREATE INDEX IF NOT EXISTS core.idx_core_obras_plus_city_listing ON core_obras_plus (city, first_listing_date, start_date)",
+		"CREATE INDEX IF NOT EXISTS core.idx_core_obras_plus_phone_nome ON core_obras_plus_phone (nome)",
+		"CREATE INDEX IF NOT EXISTS core.idx_core_obras_plus_email_nome ON core_obras_plus_email (nome)",
 	}
 
 	ok := true
@@ -350,7 +398,13 @@ func loadCoreData() error {
 }
 
 func loadCities() error {
-	if !coreIsAttached() {
+	coreMu.Lock()
+	defer coreMu.Unlock()
+	return loadCitiesUnlocked()
+}
+
+func loadCitiesUnlocked() error {
+	if !coreIsAttachedUnlocked() {
 		g.Warn("nao foi possivel carregar cidades: core.db nao anexado")
 		return nil
 	}

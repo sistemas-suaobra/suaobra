@@ -147,21 +147,21 @@ func (r *Request) SqlQuery(sql string) (data iop.Dataset, err error) {
 	// 	recs[i] = rec
 	// }
 
-	store.EnsureCoreReady() // core.db pode desanexar entre queries SQLite
-
 	sql = store.BindSQL(sql, r.Payload.Map())
 	for attempt := 0; attempt < 3; attempt++ {
-		data, err = store.MainDB.Query(sql)
+		err = store.WithCoreQuery(func() error {
+			var qErr error
+			data, qErr = store.MainDB.Query(sql)
+			return qErr
+		})
 		if err == nil {
 			return data, nil
 		}
 		if !strings.Contains(err.Error(), "no such table: core.core_obras_plus") {
 			return data, g.Error(err, "error querying data")
 		}
-		// Antes: retry infinito sem reattach — travava /dashboard/home por 60–90s+.
 		g.Warn("core.db ausente (tentativa %d/3): %v", attempt+1, err)
 		store.InvalidateCoreAttach()
-		store.EnsureCoreReady()
 		time.Sleep(100 * time.Millisecond)
 	}
 	return data, g.Error(err, "error querying data")
@@ -212,10 +212,11 @@ func (r *Request) SqlExecute(sql string) (err error) {
 	// 	return g.Error(err, "error executing query")
 	// }
 
-	store.EnsureCoreReady() // core.db pode desanexar entre queries SQLite
-
 	sql = store.BindSQL(sql, r.Payload.Map())
-	_, err = store.MainDB.Exec(sql)
+	err = store.WithCoreQuery(func() error {
+		_, qErr := store.MainDB.Exec(sql)
+		return qErr
+	})
 	if err != nil {
 		return g.Error(err, "error querying data")
 	}

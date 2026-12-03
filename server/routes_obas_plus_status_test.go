@@ -1,6 +1,7 @@
 package server
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -74,6 +75,8 @@ func TestMakeEtapaCond(t *testing.T) {
 	assert.Contains(t, inicio, "not like '%projeto%'")
 	assert.Contains(t, inicio, "date('now') < date(cop.start_date)")
 	assert.Contains(t, inicio, "<= 0.33")
+	assert.Contains(t, inicio, "cop.eff_end")
+	assert.NotContains(t, inicio, "replace(")
 
 	estrutura := makeEtapaCond([]string{"estrutura"})
 	assert.Contains(t, estrutura, "> 0.33")
@@ -84,16 +87,39 @@ func TestMakeEtapaCond(t *testing.T) {
 
 	finalizada := makeEtapaCond([]string{"finalizada"})
 	assert.Contains(t, finalizada, "date('now') > date(")
-	assert.Contains(t, finalizada, "cop.size < 50")
+	assert.Contains(t, finalizada, "cop.eff_end")
+	assert.NotContains(t, finalizada, artBlobSQL())
 
 	pequena := effectiveEndDateSQL()
-	assert.Contains(t, pequena, "cop.size < 50")
+	assert.Contains(t, pequena, "size < 50")
 	assert.Contains(t, pequena, "then 12")
 	assert.Contains(t, pequena, "then 18")
 	assert.Contains(t, pequena, "INDUSTR")
+	assert.Contains(t, pequena, "art_blob")
+	assert.NotContains(t, pequena, "replace(")
+
+	assert.Contains(t, artBlobSQL(), "replace(")
 
 	multi := makeEtapaCond([]string{"inicio", "estrutura"})
 	assert.Contains(t, multi, " or ")
+}
+
+func TestBuscarTelefoneParaLeadSQL_IncludesCityUF(t *testing.T) {
+	// Garante que a query de telefone projeta cidade/uf (evita parser/runtime
+	// "no such column: uf" que fazia o enrich sempre devolver telefone vazio).
+	src, err := os.ReadFile("routes_obas_plus.go")
+	assert.NoError(t, err)
+	body := string(src)
+	idx := strings.Index(body, "func buscarTelefoneParaLead")
+	assert.Greater(t, idx, -1)
+	snippet := body[idx:]
+	end := strings.Index(snippet, "\nfunc ")
+	if end > 0 {
+		snippet = snippet[:end]
+	}
+	assert.Contains(t, snippet, "cidade,")
+	assert.Contains(t, snippet, "uf,")
+	assert.Contains(t, snippet, "CASE WHEN uf = {:uf} AND cidade = {:cidade}")
 }
 
 func TestMakeStatusCond_VisitadaFavorita(t *testing.T) {

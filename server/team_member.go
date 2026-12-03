@@ -127,6 +127,39 @@ func RejectDeactivatedRecord(record *models.Record) error {
 	return apis.NewForbiddenError(deactivatedAccountMessage, nil)
 }
 
+func setInvitePending(record *models.Record, pending bool) error {
+	if record == nil {
+		return nil
+	}
+	props, err := propertiesMap(record.Get("properties"))
+	if err != nil {
+		return err
+	}
+	if pending {
+		props["invite_pending"] = true
+	} else {
+		delete(props, "invite_pending")
+	}
+	record.Set("properties", props)
+	return nil
+}
+
+// AcceptTeamInviteOnAuth remove o status pendente no primeiro login após o convite.
+func AcceptTeamInviteOnAuth(dao interface {
+	SaveRecord(record *models.Record) error
+}, record *models.Record) error {
+	if record == nil {
+		return nil
+	}
+	props, err := propertiesMap(record.Get("properties"))
+	if err != nil || !cast.ToBool(props["invite_pending"]) {
+		return nil
+	}
+	delete(props, "invite_pending")
+	record.Set("properties", props)
+	return dao.SaveRecord(record)
+}
+
 func RejectDeactivatedAuth(c echo.Context) error {
 	record, _ := c.Get(apis.ContextAuthRecordKey).(*models.Record)
 	return RejectDeactivatedRecord(record)

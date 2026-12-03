@@ -77,13 +77,13 @@ func registerUserHooks(app *pocketbase.PocketBase) {
 			return g.Error(err, "could not save new team")
 		}
 
-		// set the user's team if missing
-		if e.Record.Get("team_id") == "" || e.Record.Get("emailVisibility") == false {
-			e.Record.Set("team_id", teamRecord.GetId())
-			e.Record.Set("emailVisibility", true)
-			if err := app.Dao().SaveRecord(e.Record); err != nil {
-				return g.Error(err, "could not save user team")
-			}
+		// Dono da conta nova = gerente do time. Convites via Dao não passam
+		// por este hook de API, então continuam como membro.
+		e.Record.Set("team_id", teamRecord.GetId())
+		e.Record.Set("emailVisibility", true)
+		e.Record.Set("manager", true)
+		if err := app.Dao().SaveRecord(e.Record); err != nil {
+			return g.Error(err, "could not save user team/manager")
 		}
 
 		return nil

@@ -1,4 +1,19 @@
-with page as (
+with cop_norm as (
+  select
+    cop.*,
+    {artBlobExpr} as art_blob
+  from core.core_obras_plus cop
+  where cop.city = '{city}'
+    and cop.size >= {sizeMin}
+    and cop.size <= {sizeMax}
+),
+cop_eff as (
+  select
+    cop_norm.*,
+    {endDateExpr} as eff_end
+  from cop_norm
+),
+page as (
   select
     cop.id as obra_id,
     cop.obra_number,
@@ -9,7 +24,7 @@ with page as (
     cop.city,
     cop.state,
     cop.start_date,
-    {endDateExpr} as end_date,
+    cop.eff_end as end_date,
     cop.first_listing_date,
     cop.type,
     cop.activity,
@@ -28,7 +43,7 @@ with page as (
     l.professional_contacted_at,
     n.id is not null as has_note,
     e.exported_at
-  from core.core_obras_plus cop
+  from cop_eff cop
   left join main.lead l
     on cop.id = l.obra_id
     and l.team_id = '{teamId}'
@@ -38,9 +53,6 @@ with page as (
     on cop.id = e.obra_id
     and e.team_id = '{teamId}'
   where 1=1
-    and cop.city = '{city}'
-    and cop.size >= {sizeMin}
-    and cop.size <= {sizeMax}
     and {statusCond}
     and {etapaCond}
     and {typeCond}
