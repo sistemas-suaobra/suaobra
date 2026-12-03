@@ -133,4 +133,10 @@ func TestMakeStatusCond_VisitadaFavorita(t *testing.T) {
 	excluida := makeStatusCond([]string{"excluida"})
 	assert.Contains(t, excluida, "l.excluded_at > ''")
 	assert.NotContains(t, excluida, "coalesce(l.excluded_at, '') = ''")
+
+	exportada := makeStatusCond([]string{"ja-exportada"})
+	assert.Contains(t, exportada, "e.exported_at > ''")
+
+	naoExportada := makeStatusCond([]string{"nao-exportada"})
+	assert.Contains(t, naoExportada, "coalesce(e.exported_at, '') = ''")
 }

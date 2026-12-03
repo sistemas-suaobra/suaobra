@@ -23,6 +23,10 @@ left join main.lead l
 left join main.obra_note n
   on cop.id = n.obra_id
 
+left join main.obras_export_item e
+  on cop.id = e.obra_id
+  and e.team_id = '{teamId}'
+
 where 1=1
   and {statusCond}
   and {etapaCond}

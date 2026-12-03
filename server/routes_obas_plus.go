@@ -134,6 +134,8 @@ func makeStatusCond(statuses []string) string {
 		StatusComObservacao           string = "com-observacao"
 		StatusVisitada                string = "ja-visitada"
 		StatusNaoVisitada             string = "nao-visitada"
+		StatusExportada               string = "ja-exportada"
+		StatusNaoExportada            string = "nao-exportada"
 		StatusFavorita                string = "favorita"
 		StatusExcluida                string = "excluida"
 	)
@@ -173,6 +175,14 @@ func makeStatusCond(statuses []string) string {
 
 	if slices.Contains(statuses, StatusNaoVisitada) {
 		whereArr = append(whereArr, "( coalesce(l.visited_at, '') = '' )")
+	}
+
+	if slices.Contains(statuses, StatusExportada) {
+		whereArr = append(whereArr, "( e.exported_at > '' )")
+	}
+
+	if slices.Contains(statuses, StatusNaoExportada) {
+		whereArr = append(whereArr, "( coalesce(e.exported_at, '') = '' )")
 	}
 
 	if slices.Contains(statuses, StatusContactado) {
