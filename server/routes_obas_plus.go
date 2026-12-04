@@ -144,10 +144,11 @@ func makeStatusCond(statuses []string) string {
 
 	if slices.Contains(statuses, StatusAndamento) {
 		// Execução já iniciada e ainda não finalizada (date() ignora horário).
+		// Usa eff_end (prazo tipo × metragem), não o end_date cru do CAU.
 		whereArr = append(whereArr, `(
 			(cop.type like '%EXECUCAO%' or cop.type like '%EXECUÇÃO%')
 			and date(cop.start_date) <= date('now')
-			and date(cop.end_date) >= date('now')
+			and date(cop.eff_end) >= date('now')
 		)`)
 	}
 
@@ -234,64 +235,58 @@ func artBlobSQL() string {
 	return expr
 }
 
-// prazoMesesSQL devolve os meses da tabela tipo ART.
+// prazoMesesSQL devolve os meses da tabela tipo ART × metragem
+// (mesmo padrão de site-suaobra/lib/obras/etapa.ts).
 // Usa a coluna/alias art_blob (normalizado uma vez no CTE) — nunca inline
 // artBlobSQL() aqui, senão o parser do SQLite estoura (parser stack overflow).
-// Área abaixo de 50 m² entra como tamanho médio: 250 m² residencial (até 250)
-// ou 500 m² industrial (250 a 500). Acima disso a metragem real não muda o
-// prazo aqui — o término gravado no CAU continua valendo.
+// Faixas: ≤250 → coluna pequena; ≤500 → média; >500 → grande (500–1000
+// entra na faixa grande para não subestimar).
 func prazoMesesSQL() string {
 	const blob = "art_blob"
-	industrial := fmt.Sprintf("instr(%s, 'INDUSTR') > 0", blob)
 	has := func(s string) string {
 		return fmt.Sprintf("instr(%s, '%s') > 0", blob, s)
 	}
-	lacks := func(s string) string {
-		return fmt.Sprintf("instr(%s, '%s') = 0", blob, s)
-	}
-	execExclusions := []string{
-		"REFORMA", "INTERIOR", "INSTALAC", "ESTRUTURA", "EFEMER", "PAISAG",
-		"URBAN", "HIDRO", "ELETR", "INCEND", "GAS", "ESGOTO", "SANEAMENTO",
-	}
-	var excluded []string
-	for _, word := range execExclusions {
-		excluded = append(excluded, lacks(word))
-	}
+	execucaoBySize := `case
+		when coalesce(size, 0) <= 250 then 12
+		when coalesce(size, 0) <= 500 then 18
+		else 28
+	end`
+	projetoBySize := `case
+		when coalesce(size, 0) <= 250 then 6
+		when coalesce(size, 0) <= 500 then 10
+		else 18
+	end`
 
 	return fmt.Sprintf(`case
-		when (%s or %s or %s) and %s then 1
+		when %s then 3
+		when %s then 10
+		when %s then (%s)
+		when %s then 10
+		when %s or %s or %s then 1
 		when %s and %s then 2
 		when %s and %s then 12
-		when %s then case when %s then 18 else 12 end
-		when %s then 3
-		when %s and %s then 10
-		when %s and %s and %s then 10
-		when %s and %s and %s then case when %s then 10 else 6 end
-		when %s and %s and %s and (%s or %s) then case when %s then 18 else 12 end
-		else case when %s then 18 else 12 end
+		when %s or %s then (%s)
+		else (%s)
 	end`,
-		has("VENTIL"), has("EXAUST"), has("CLIMATIZ"), has("EXECU"),
+		has("AVALIACAO"),
+		has("INTERIOR"),
+		has("ACOMPANHAMENTO"), execucaoBySize,
+		has("REFORMA"),
+		has("VENTIL"), has("EXAUST"), has("CLIMATIZ"),
 		has("ESTRUTURA METAL"), has("PROJETO"),
 		has("ESTRUTURA METAL"), has("EXECU"),
-		has("ACOMPANHAMENTO DE OBRA"), industrial,
-		has("AVALIACAO"),
-		has("EXECU"), has("INTERIOR"),
-		has("EXECU"), has("REFORMA"), has("EDIFIC"),
-		has("PROJETO ARQUITETONICO"), lacks("REFORMA"), lacks("INTERIOR"), industrial,
-		has("EXECU"), has("OBRA"), strings.Join(excluded, " and "), has("EXECUCAO DE OBRA"), has("2.1.1"), industrial,
-		industrial,
+		has("PROJETO ARQUITETONICO"), has("PROJETO DE ARQUITETURA"), projetoBySize,
+		execucaoBySize,
 	)
 }
 
-// effectiveEndDateSQL usa o término do CAU, exceto em área < 50 m²,
-// em que o prazo é recalculado a partir do início como obra de tamanho médio.
+// effectiveEndDateSQL recalcula o término a partir do início + prazo
+// tipo ART × metragem. Se não houver start_date, mantém o end_date do CAU.
 // Colunas sem prefixo: pensadas para o CTE cop_norm (size, start_date, end_date, art_blob).
 func effectiveEndDateSQL() string {
 	return fmt.Sprintf(`(
 		case
-			when coalesce(size, 0) > 0
-				and size < 50
-				and trim(coalesce(start_date, '')) != ''
+			when trim(coalesce(start_date, '')) != ''
 			then date(start_date, '+' || (%s) || ' months')
 			else end_date
 		end
@@ -385,7 +380,7 @@ func makeDateFilterCond(startDateFrom, startDateTo, endDateFrom, endDateTo strin
 		whereArr = append(whereArr, g.F("cop.start_date <= '%s'", startDateTo))
 	}
 
-	// Filtros de data de fim (área < 50 m²: eff_end recalculado no CTE)
+	// Filtros de data de fim (eff_end = início + prazo tipo × metragem)
 	if endDateFrom != "" {
 		whereArr = append(whereArr, fmt.Sprintf("%s >= '%s'", effEndCol, endDateFrom))
 	}

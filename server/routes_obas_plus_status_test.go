@@ -90,13 +90,16 @@ func TestMakeEtapaCond(t *testing.T) {
 	assert.Contains(t, finalizada, "cop.eff_end")
 	assert.NotContains(t, finalizada, artBlobSQL())
 
-	pequena := effectiveEndDateSQL()
-	assert.Contains(t, pequena, "size < 50")
-	assert.Contains(t, pequena, "then 12")
-	assert.Contains(t, pequena, "then 18")
-	assert.Contains(t, pequena, "INDUSTR")
-	assert.Contains(t, pequena, "art_blob")
-	assert.NotContains(t, pequena, "replace(")
+	prazo := effectiveEndDateSQL()
+	assert.Contains(t, prazo, "date(start_date, '+' ||")
+	assert.Contains(t, prazo, "then 12")
+	assert.Contains(t, prazo, "then 18")
+	assert.Contains(t, prazo, "else 28")
+	assert.Contains(t, prazo, "AVALIACAO")
+	assert.Contains(t, prazo, "PROJETO ARQUITETONICO")
+	assert.Contains(t, prazo, "art_blob")
+	assert.NotContains(t, prazo, "size < 50")
+	assert.NotContains(t, prazo, "replace(")
 
 	assert.Contains(t, artBlobSQL(), "replace(")
 
