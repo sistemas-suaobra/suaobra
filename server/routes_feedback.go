@@ -315,7 +315,13 @@ func PlatformFeedbackUpdateStatus(c echo.Context) error {
 	userID := cast.ToString(record.Get("user_id"))
 	statusLabel := feedbackStatusLabel(status)
 	kindLabel := feedbackKindLabel(kind)
-	href := "/dashboard/notificacoes"
+	// Destino útil no app: tela onde o usuário abriu o relato.
+	href := "/dashboard/relatar-bug"
+	if kind == "melhoria" {
+		href = "/dashboard/enviar-melhoria"
+	} else if kind == "contato" {
+		href = "/dashboard/contato"
+	}
 	title := kindLabel + " " + strings.ToLower(statusLabel)
 	body := g.F("Seu relato \"%s\" está %s.", subject, strings.ToLower(statusLabel))
 
