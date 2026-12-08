@@ -145,11 +145,11 @@ func makeStatusCond(statuses []string) string {
 	if slices.Contains(statuses, StatusAndamento) {
 		// Execução já iniciada e ainda não finalizada (date() ignora horário).
 		// Usa eff_end (prazo tipo × metragem), não o end_date cru do CAU.
-		whereArr = append(whereArr, `(
-			(cop.type like '%EXECUCAO%' or cop.type like '%EXECUÇÃO%')
+		whereArr = append(whereArr, fmt.Sprintf(`(
+			(cop.type like '%%EXECUCAO%%' or cop.type like '%%EXECUÇÃO%%')
 			and date(cop.start_date) <= date('now')
-			and date(cop.eff_end) >= date('now')
-		)`)
+			and date(%s) >= date('now')
+		)`, effEndCol))
 	}
 
 	if slices.Contains(statuses, StatusComTelefone) {
@@ -293,8 +293,26 @@ func effectiveEndDateSQL() string {
 	)`, prazoMesesSQL())
 }
 
-// effEndCol é o alias do término efetivo calculado uma vez no CTE.
-const effEndCol = "cop.eff_end"
+// effEndCol: na lista, cop.eff_end já vem do CTE; no count leve, cai no CAU se a coluna ainda for null.
+const effEndCol = "coalesce(nullif(trim(cop.eff_end), ''), cop.end_date)"
+
+func needsEffectiveEnd(etapas, statuses []string, endDateFrom, endDateTo string) bool {
+	if endDateFrom != "" || endDateTo != "" {
+		return true
+	}
+	if slices.Contains(statuses, "em-andamento") {
+		return true
+	}
+	for _, etapa := range etapas {
+		switch strings.ToLower(strings.TrimSpace(etapa)) {
+		case "", "todos":
+			continue
+		default:
+			return true
+		}
+	}
+	return false
+}
 
 func obraEtapaExprs() (notProjeto, hasDates, pct string) {
 	end := effEndCol
@@ -538,6 +556,31 @@ func QueryObrasPlus(c echo.Context) (err error) {
 		}
 	}
 
+	needEff := needsEffectiveEnd(etapas, statuses, endDateFrom, endDateTo)
+
+	// Preferir coluna pré-calculada (import); recalcular só quando filtro exige prazo.
+	artBlobExpr := "''"
+	endDateExpr := "coalesce(nullif(trim(stored_eff_end), ''), end_date)"
+	if needEff {
+		artBlobExpr = artBlobSQL()
+		endDateExpr = "coalesce(nullif(trim(stored_eff_end), ''), (" + effectiveEndDateSQL() + "))"
+	}
+
+	needNote := slices.Contains(statuses, "com-observacao")
+	needExport := slices.Contains(statuses, "ja-exportada") || slices.Contains(statuses, "nao-exportada")
+	noteJoin := ""
+	hasNoteExpr := "0"
+	if needNote {
+		noteJoin = "left join main.obra_note n on cop.id = n.obra_id"
+		hasNoteExpr = "n.id is not null"
+	}
+	exportJoin := ""
+	exportedAtExpr := "cast(null as text)"
+	if needExport {
+		exportJoin = "left join main.obras_export_item e on cop.id = e.obra_id and e.team_id = '{teamId}'"
+		exportedAtExpr = "e.exported_at"
+	}
+
 	m := g.M(
 		"city", city,
 		"order", orderSQL,
@@ -549,8 +592,12 @@ func QueryObrasPlus(c echo.Context) (err error) {
 		"typeCond", makeTypeCond(tipo),
 		"filterCond", makeFilterCond(filter),
 		"dateFilterCond", makeDateFilterCond(startDateFrom, startDateTo, endDateFrom, endDateTo),
-		"artBlobExpr", artBlobSQL(),
-		"endDateExpr", effectiveEndDateSQL(),
+		"artBlobExpr", artBlobExpr,
+		"endDateExpr", endDateExpr,
+		"noteJoin", noteJoin,
+		"exportJoin", g.Rm(exportJoin, g.M("teamId", user.Team.ID)),
+		"hasNoteExpr", hasNoteExpr,
+		"exportedAtExpr", exportedAtExpr,
 		"itemPerPage", itemPerPage,
 		"offset", offset,
 		"teamId", user.Team.ID,
@@ -568,20 +615,26 @@ func QueryObrasPlus(c echo.Context) (err error) {
 
 	records := data.RecordsCasted(true)
 
-	// cast bool
+	total := 0
+	if len(records) > 0 {
+		total = cast.ToInt(records[0]["total_count"])
+	} else if offset > 0 {
+		// Página além do fim: total via count leve (sem 2ª passagem pesada de prazo/dedup).
+		sqlCount, _ := templates.ReadFile("templates/core/core_obras_plus_count.sql")
+		countData, countErr := req.SqlQuery(g.Rm(string(sqlCount), m))
+		if countErr == nil && len(countData.Rows) > 0 {
+			total = cast.ToInt(countData.Rows[0][0])
+		}
+	}
+
+	// cast bool + remove coluna interna
 	for i, rec := range records {
 		records[i]["has_owner_phone"] = cast.ToBool(rec["has_owner_phone"])
 		records[i]["has_owner_email"] = cast.ToBool(rec["has_owner_email"])
 		records[i]["has_professional_phone"] = cast.ToBool(rec["has_professional_phone"])
 		records[i]["has_professional_email"] = cast.ToBool(rec["has_professional_email"])
+		delete(records[i], "total_count")
 	}
-
-	sqlCount, _ := templates.ReadFile("templates/core/core_obras_plus_count.sql")
-	data, err = req.SqlQuery(g.Rm(string(sqlCount), m))
-	if err != nil {
-		return ErrJSON(502, err, "error querying data")
-	}
-	total := cast.ToInt(data.Rows[0][0])
 
 	return c.JSON(200, g.M("records", records, "total", total))
 }

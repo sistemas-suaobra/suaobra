@@ -1,45 +1,60 @@
+-- Lista Obras+: 1 passagem filtrada + total via window (sem 2ª query de count).
+-- Dedup física fica no import (write-core), não em row_number runtime.
+-- eff_end preferencialmente pré-calculado (stored_eff_end); fallback via {endDateExpr}.
 with cop_norm as (
   select
-    cop.*,
+    cop.id,
+    cop.obra_number,
+    cop.owner,
+    cop.professional,
+    cop.address,
+    cop.bairro,
+    cop.city,
+    cop.state,
+    cop.start_date,
+    cop.end_date,
+    cop.first_listing_date,
+    cop.type,
+    cop.activity,
+    cop.size,
+    cop.unidade,
+    cop.has_owner_phone,
+    cop.has_owner_email,
+    cop.has_professional_phone,
+    cop.has_professional_email,
+    cop.eff_end as stored_eff_end,
     {artBlobExpr} as art_blob
   from core.core_obras_plus cop
   where cop.city = '{city}'
     and cop.size >= {sizeMin}
     and cop.size <= {sizeMax}
 ),
-cop_eff as (
+cop_base as (
   select
-    cop_norm.*,
+    id,
+    obra_number,
+    owner,
+    professional,
+    address,
+    bairro,
+    city,
+    state,
+    start_date,
+    end_date,
+    first_listing_date,
+    type,
+    activity,
+    size,
+    unidade,
+    has_owner_phone,
+    has_owner_email,
+    has_professional_phone,
+    has_professional_email,
+    art_blob,
     {endDateExpr} as eff_end
   from cop_norm
 ),
--- Mesma obra física (owner+address+size+city+state) nunca duplica:
--- preferimos Projeto; senão o registro mais antigo.
-cop_dedup as (
-  select *
-  from (
-    select
-      cop_eff.*,
-      row_number() over (
-        partition by
-          lower(trim(coalesce(owner, ''))),
-          lower(trim(coalesce(address, ''))),
-          coalesce(size, 0),
-          lower(trim(coalesce(city, ''))),
-          lower(trim(coalesce(state, '')))
-        order by
-          case
-            when instr(upper(coalesce(type, '')), 'PROJETO') > 0 then 0
-            else 1
-          end,
-          coalesce(nullif(first_listing_date, ''), '9999-99-99'),
-          coalesce(obra_number, '')
-      ) as dedup_rn
-    from cop_eff
-  )
-  where dedup_rn = 1
-),
-page as (
+filtered as (
   select
     cop.id as obra_id,
     cop.obra_number,
@@ -67,17 +82,14 @@ page as (
     l.professional_contact_pending_at,
     l.owner_contacted_at,
     l.professional_contacted_at,
-    n.id is not null as has_note,
-    e.exported_at
-  from cop_dedup cop
+    {hasNoteExpr} as has_note,
+    {exportedAtExpr} as exported_at
+  from cop_base cop
   left join main.lead l
     on cop.id = l.obra_id
     and l.team_id = '{teamId}'
-  left join main.obra_note n
-    on cop.id = n.obra_id
-  left join main.obras_export_item e
-    on cop.id = e.obra_id
-    and e.team_id = '{teamId}'
+  {noteJoin}
+  {exportJoin}
   where 1=1
     and {statusCond}
     and {etapaCond}
@@ -85,6 +97,12 @@ page as (
     and {neighborhoodCond}
     and {filterCond}
     and {dateFilterCond}
+),
+page as (
+  select
+    filtered.*,
+    count(*) over() as total_count
+  from filtered
   order by {order}
   limit {itemPerPage}
   offset {offset}

@@ -223,6 +223,8 @@ A planilha não traz faixa **500–1.000 m²**. Na operação, tratar como a fai
 
 O **tipo ART** escolhe a linha; a **metragem** escolhe a coluna (quando o tipo varia por tamanho). Tipos com prazo fixo ignoram a metragem.
 
+![Prazos das obras — tipo ART × metragem](images/prazos-obras-art-metragem.png)
+
 | Tipo ART | Prazo fixo (qualquer m²) | até 250 m² | 250 a 500 m² | acima de 1.000 m² |
 |---|---|---|---|---|
 | Execução de obra | — | **12 meses** | **18 meses** | **28 meses** |

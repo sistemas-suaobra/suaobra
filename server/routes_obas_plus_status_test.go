@@ -28,7 +28,7 @@ func TestMakeStatusCond_EmAndamento(t *testing.T) {
 
 	assert.Contains(t, cond, "execucao")
 	assert.Contains(t, cond, "date(cop.start_date) <= date('now')")
-	assert.Contains(t, cond, "date(cop.end_date) >= date('now')")
+	assert.Contains(t, cond, "cop.eff_end")
 	assert.NotContains(t, cond, "current_date")
 }
 

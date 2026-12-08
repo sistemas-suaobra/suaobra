@@ -268,10 +268,20 @@ func ensureCoreIndexesUnlocked() {
 		return
 	}
 
+	// Coluna pré-calculada no import; queries de lista/count passam a referenciá-la.
+	if _, err := MainDB.Exec("ALTER TABLE core.core_obras_plus ADD COLUMN eff_end TEXT"); err != nil {
+		msg := strings.ToLower(err.Error())
+		if !strings.Contains(msg, "duplicate column") && !strings.Contains(msg, "already exists") {
+			g.Warn("falha ao adicionar coluna eff_end no core.db: %v", err)
+		}
+	}
+
 	queries := []string{
 		"CREATE INDEX IF NOT EXISTS core.idx_core_obras_plus_city ON core_obras_plus (city)",
 		"CREATE INDEX IF NOT EXISTS core.idx_core_obras_plus_city_size ON core_obras_plus (city, size)",
 		"CREATE INDEX IF NOT EXISTS core.idx_core_obras_plus_city_listing ON core_obras_plus (city, first_listing_date, start_date)",
+		"CREATE INDEX IF NOT EXISTS core.idx_core_obras_plus_city_bairro ON core_obras_plus (city, bairro)",
+		"CREATE INDEX IF NOT EXISTS core.idx_core_obras_plus_city_eff_end ON core_obras_plus (city, eff_end)",
 		"CREATE INDEX IF NOT EXISTS core.idx_core_obras_plus_phone_nome ON core_obras_plus_phone (nome)",
 		"CREATE INDEX IF NOT EXISTS core.idx_core_obras_plus_email_nome ON core_obras_plus_email (nome)",
 	}
