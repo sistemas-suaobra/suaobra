@@ -46,8 +46,10 @@ func TestCrmRemindersDueSQL_UsesAbsoluteAlertAt(t *testing.T) {
 	sql := strings.ToLower(string(raw))
 
 	assert.Contains(t, sql, "{user_filter}")
-	assert.Contains(t, sql, "cast((lead.properties -> 'alert_at') as real) > 0")
-	assert.Contains(t, sql, "datetime((lead.properties -> 'alert_at') / 1000, 'unixepoch')")
+	assert.Contains(t, sql, "properties ->> 'alert_at'")
+	assert.Contains(t, sql, "cast(lead.properties ->> 'alert_at' as integer) > 0")
+	assert.Contains(t, sql, "datetime(cast(lead.properties ->> 'alert_at' as integer) / 1000, 'unixepoch')")
+	assert.NotContains(t, sql, "core.core_obras_plus")
 }
 
 func TestFormatReminderAtBR(t *testing.T) {

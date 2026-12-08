@@ -71,6 +71,8 @@ func TestCoreObrasPlusSQL_OuterQueryKeepsOrder(t *testing.T) {
 	assert.Contains(t, sql, "cop.first_listing_date")
 	assert.Contains(t, sql, "{etapacond}")
 	assert.Contains(t, sql, "cop_norm")
+	assert.Contains(t, sql, "cop_dedup")
+	assert.Contains(t, sql, "dedup_rn")
 	assert.Contains(t, sql, "art_blob")
 	assert.Contains(t, sql, "eff_end")
 }
