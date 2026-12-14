@@ -63,35 +63,56 @@ func makeTypeCond(tipo string) string {
 	switch strings.ToLower(tipo) {
 	case "", "todos":
 		return "1=1"
-	case "outros":
+	case "outros", "6 - OUTRAS", "6 - OUTROS":
+		// Qualquer tipo que não caia nas faixas 1–5 (inclui "6 - …" e textos soltos).
 		return `(
 			upper(trim(cop.type)) not like '1 - %'
 			and upper(trim(cop.type)) not like '2 - %'
 			and upper(trim(cop.type)) not like '3 - %'
 			and upper(trim(cop.type)) not like '4 - %'
 			and upper(trim(cop.type)) not like '5 - %'
+			and upper(trim(cop.type)) not like '%PROJETO%'
+			and upper(trim(cop.type)) not like '%EXECUCAO%'
+			and upper(trim(cop.type)) not like '%EXECUÇÃO%'
+			and upper(trim(cop.type)) not like '%GESTAO%'
+			and upper(trim(cop.type)) not like '%GESTÃO%'
+			and upper(trim(cop.type)) not like '%MEIO AMBIENTE%'
+			and upper(trim(cop.type)) not like '%ATIVIDADES ESPECIAIS%'
 		)`
 	}
 
-	allowed := map[string]string{
-		"1 - PROJETO": "1 - PROJETO",
-		"2 - EXECUCAO": "2 - EXECUÇÃO",
-		"3 - GESTAO": "3 - GESTÃO",
-		"4 - MEIO AMBIENTE E PLANEJAMENTO REGIONAL E URBANO": "",
-		"5 - ATIVIDADES ESPECIAIS EM ARQUITETURA E URBANISMO": "",
-	}
-	upper := strings.ToUpper(tipo)
-	accented, ok := allowed[upper]
-	if !ok {
-		return "1=1"
+	blob := "upper(trim(cop.type))"
+	groups := map[string][]string{
+		"1 - PROJETO": {
+			blob + " like '1 - %'",
+			blob + " like '%PROJETO%'",
+		},
+		"2 - EXECUCAO": {
+			blob + " like '2 - %'",
+			blob + " like '%EXECUCAO%'",
+			blob + " like '%EXECUÇÃO%'",
+		},
+		"3 - GESTAO": {
+			blob + " like '3 - %'",
+			blob + " like '%GESTAO%'",
+			blob + " like '%GESTÃO%'",
+		},
+		"4 - MEIO AMBIENTE E PLANEJAMENTO REGIONAL E URBANO": {
+			blob + " like '4 - %'",
+			blob + " like '%MEIO AMBIENTE%'",
+			blob + " like '%PLANEJAMENTO REGIONAL%'",
+			blob + " like '%PLANEJAMENTO URBANO%'",
+		},
+		"5 - ATIVIDADES ESPECIAIS EM ARQUITETURA E URBANISMO": {
+			blob + " like '5 - %'",
+			blob + " like '%ATIVIDADES ESPECIAIS%'",
+		},
 	}
 
-	parts := []string{g.F("upper(trim(cop.type)) like '%s'", upper+"%")}
-	if accented != "" && accented != upper {
-		parts = append(parts, g.F("upper(trim(cop.type)) like '%s'", accented+"%"))
-	}
-	if len(parts) == 1 {
-		return parts[0]
+	upper := strings.ToUpper(tipo)
+	parts, ok := groups[upper]
+	if !ok {
+		return "1=1"
 	}
 	return "(" + strings.Join(parts, " or ") + ")"
 }

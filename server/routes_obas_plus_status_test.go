@@ -38,15 +38,22 @@ func TestMakeTypeCond(t *testing.T) {
 	assert.Equal(t, "1=1", makeTypeCond("'; drop table core_obras_plus; --"))
 
 	projeto := makeTypeCond("1 - PROJETO")
-	assert.Contains(t, projeto, "upper(trim(cop.type)) like '1 - PROJETO%'")
+	assert.Contains(t, projeto, "like '1 - %'")
+	assert.Contains(t, projeto, "like '%PROJETO%'")
 
 	execucao := makeTypeCond("2 - EXECUCAO")
-	assert.Contains(t, execucao, "2 - EXECUCAO%")
-	assert.Contains(t, execucao, "2 - EXECUÇÃO%")
+	assert.Contains(t, execucao, "like '2 - %'")
+	assert.Contains(t, execucao, "like '%EXECUCAO%'")
+	assert.Contains(t, execucao, "like '%EXECUÇÃO%'")
+
+	gestao := makeTypeCond("3 - GESTAO")
+	assert.Contains(t, gestao, "like '3 - %'")
+	assert.Contains(t, gestao, "like '%GESTÃO%'")
 
 	outros := strings.ToLower(makeTypeCond("outros"))
 	assert.Contains(t, outros, "not like '1 - %'")
 	assert.Contains(t, outros, "not like '5 - %'")
+	assert.Contains(t, outros, "not like '%projeto%'")
 	assert.NotContains(t, outros, "not like '6 - %'")
 }
 
