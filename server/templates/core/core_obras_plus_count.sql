@@ -1,5 +1,6 @@
 -- Count leve (fallback). Preferir total_count da listagem.
 -- Sem art_blob/prazo caros e sem dedup runtime.
+-- cop.eff_end é a coluna pré-calculada (ou CAU se ainda null).
 select count(1) cnt
 from core.core_obras_plus cop
 

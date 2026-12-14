@@ -77,6 +77,7 @@ func TestMakeEtapaCond(t *testing.T) {
 	assert.Contains(t, inicio, "<= 0.33")
 	assert.Contains(t, inicio, "cop.eff_end")
 	assert.NotContains(t, inicio, "replace(")
+	assert.NotContains(t, inicio, "stored_eff_end")
 
 	estrutura := makeEtapaCond([]string{"estrutura"})
 	assert.Contains(t, estrutura, "> 0.33")

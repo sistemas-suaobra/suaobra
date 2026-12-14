@@ -293,8 +293,9 @@ func effectiveEndDateSQL() string {
 	)`, prazoMesesSQL())
 }
 
-// effEndCol: na lista, cop.eff_end já vem do CTE; no count leve, cai no CAU se a coluna ainda for null.
-const effEndCol = "coalesce(nullif(trim(cop.eff_end), ''), cop.end_date)"
+// effEndCol: alias já resolvido no CTE cop_base (lista) ou coluna da tabela (count).
+// Nunca embutir artBlob/prazoMeses aqui — o parser do SQLite estoura.
+const effEndCol = "cop.eff_end"
 
 func needsEffectiveEnd(etapas, statuses []string, endDateFrom, endDateTo string) bool {
 	if endDateFrom != "" || endDateTo != "" {
@@ -556,15 +557,10 @@ func QueryObrasPlus(c echo.Context) (err error) {
 		}
 	}
 
-	needEff := needsEffectiveEnd(etapas, statuses, endDateFrom, endDateTo)
-
-	// Preferir coluna pré-calculada (import); recalcular só quando filtro exige prazo.
+	// Sempre coluna pré-calculada / CAU. Recalcular prazo no SQL da lista
+	// (artBlob + replace + prazoMeses) estoura o parser do SQLite.
 	artBlobExpr := "''"
 	endDateExpr := "coalesce(nullif(trim(stored_eff_end), ''), end_date)"
-	if needEff {
-		artBlobExpr = artBlobSQL()
-		endDateExpr = "coalesce(nullif(trim(stored_eff_end), ''), (" + effectiveEndDateSQL() + "))"
-	}
 
 	needNote := slices.Contains(statuses, "com-observacao")
 	needExport := slices.Contains(statuses, "ja-exportada") || slices.Contains(statuses, "nao-exportada")
