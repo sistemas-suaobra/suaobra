@@ -60,43 +60,43 @@ export default function DashboardPage(props: Props) {
   const videos: File[] = [
     {
       title: 'Como fazer seu primeiro acesso',
-      url: 'https://files.suaobra.com.br/videos/suaobra-primeiro-acesso.mp4',
+      url: 'https://api.suaobra.com.br/videos/suaobra-primeiro-acesso.mp4',
     },
     {
       title: 'Abordagens: como conseguir resultados usando a abordagem ideal',
-      url: 'https://files.suaobra.com.br/videos/suaobra-abordagens.mp4',
+      url: 'https://api.suaobra.com.br/videos/suaobra-abordagens.mp4',
     },
     {
       title: 'Como agendar atividade no VENDA MAIS: follow up de orçamentos',
-      url: 'https://files.suaobra.com.br/videos/suaobra-agendar-atividade.mp4',
+      url: 'https://api.suaobra.com.br/videos/suaobra-agendar-atividade.mp4',
     },
     {
       title: '6 dicas para prospectar',
-      url: 'https://files.suaobra.com.br/videos/suaobra-dicas-prospectar.mp4',
+      url: 'https://api.suaobra.com.br/videos/suaobra-dicas-prospectar.mp4',
     },
     {
       title: '4 Dicas para Prospectar obras nas Redes Sociais',
-      url: 'https://files.suaobra.com.br/videos/suaobra-prospectar-redes-sociais.mp4',
+      url: 'https://api.suaobra.com.br/videos/suaobra-prospectar-redes-sociais.mp4',
     },
     {
       title: 'Persistencia e as Vendas',
-      url: 'https://files.suaobra.com.br/videos/suaobra-persistencia.mp4',
+      url: 'https://api.suaobra.com.br/videos/suaobra-persistencia.mp4',
     },
     {
       title: 'Taxa de conversao - Script Simples e Eficiente',
-      url: 'https://files.suaobra.com.br/videos/suaobra-taxa-conversao.mp4',
+      url: 'https://api.suaobra.com.br/videos/suaobra-taxa-conversao.mp4',
     },
     {
       title: 'IA Script com Inteligencia Artificial',
-      url: 'https://files.suaobra.com.br/videos/suaobra-ia-script.mp4',
+      url: 'https://api.suaobra.com.br/videos/suaobra-ia-script.mp4',
     },
     {
       title: 'Login e Master Equipe',
-      url: 'https://files.suaobra.com.br/videos/login-master-equipe.mp4',
+      url: 'https://api.suaobra.com.br/videos/login-master-equipe.mp4',
     },
     {
       title: 'Mestre IA',
-      url: 'https://files.suaobra.com.br/videos/mestre-ia.mp4',
+      url: 'https://api.suaobra.com.br/videos/mestre-ia.mp4',
     }
   ]
 
@@ -111,11 +111,11 @@ export default function DashboardPage(props: Props) {
   const files: File[] = [
     {
       title: 'Treinamento básico PROSPECÇÃO DE OBRAS',
-      url: 'https://files.suaobra.com.br/pdf/Treinamento-Basico-Prospeccao.pdf',
+      url: 'https://api.suaobra.com.br/pdf/Treinamento-Basico-Prospeccao.pdf',
     },
     {
       title: 'Metodologia da Negociação de Harvard',
-      url: 'https://files.suaobra.com.br/pdf/Metodologia-da-Negociacao-de-Harvard.pdf',
+      url: 'https://api.suaobra.com.br/pdf/Metodologia-da-Negociacao-de-Harvard.pdf',
     },
     // {
     //   title: 'SCRIPTS PRE PRONTOS 2025',
@@ -123,15 +123,15 @@ export default function DashboardPage(props: Props) {
     // },
     {
       title: 'Funil cheio, vendas explosivas - Prospecção sem desculpas',
-      url: 'https://files.suaobra.com.br/pdf/Funil-cheio-vendas-explosivas-Prospeccao-sem-desculpas.pdf',
+      url: 'https://api.suaobra.com.br/pdf/Funil-cheio-vendas-explosivas-Prospeccao-sem-desculpas.pdf',
     },
     {
       title: 'Como Utilizar a Metodologia Funil de Vendas',
-      url: 'https://files.suaobra.com.br/pdf/Como-Utilizar-a-Metodologia-Funil-de-Vendas.pdf',
+      url: 'https://api.suaobra.com.br/pdf/Como-Utilizar-a-Metodologia-Funil-de-Vendas.pdf',
     },
     {
       title: 'Script e Abordagem Profissional e Cliente Final - 5 Modelos',
-      url: 'https://files.suaobra.com.br/pdf/script-e-abordagem-profissional-e-cliente-final-5-modelos.pdf',
+      url: 'https://api.suaobra.com.br/pdf/script-e-abordagem-profissional-e-cliente-final-5-modelos.pdf',
     }
   ]
   ///////////////////////////  HOOKS  ///////////////////////////
